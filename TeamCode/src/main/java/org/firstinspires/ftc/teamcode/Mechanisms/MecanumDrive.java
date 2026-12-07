@@ -1,234 +1,170 @@
 package org.firstinspires.ftc.teamcode.Mechanisms;
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
-import com.qualcomm.robotcore.hardware.DcMotor;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
-import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.hardware.IMU;
-import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import com.acmerobotics.dashboard.config.Config;
 
+
+/**
+ * Pure Java Mecanum Drivetrain controller (Field-Centric, Robot-Centric, and Heading Hold).
+ * Contains ZERO REV hardware imports—ready for any control system or simulation.
+ */
 @Config
 public class MecanumDrive {
-    private DcMotor frontLeftMotor, backLeftMotor, frontRightMotor, backRightMotor;
-    private IMU imu;
 
-    private static final double SpeedCap = 1.0;
+    private final MecanumDriveIO io;
 
-    // Controls how aggressively the robot snaps back to its target heading.
-    // Increase if it's sluggish to correct; decrease if it oscillates back and forth rapidly.
-    // Making this 'public static' allows live tuning via FTC Dashboard.
+    // Proportional gain for automatic straight-line heading hold (multiplies radians of error).
+    // -> Used in: updateHeadingHold()
     public static double kP = 1.0;
 
-    // Angular rate threshold (rad/s) to avoid capturing fast spin from bumps/impacts.
-    public static double maxHoldAngularVelocityRadPerSec = 0.35;
+
+    // Minimum angular error (radians) before heading hold applies correction (~1.15 degrees).
+    // -> Used in: updateHeadingHold()
+    private static final double HEADING_TOLERANCE = 0.02;
+
+    // Max rotational speed (rad/s) where robot is considered "stopped spinning" after releasing turn stick.
+    // -> Used in: updateHeadingHold()
+    private static final double ANGULAR_VELOCITY_THRESHOLD = 0.05;
 
     // Small heading deadband so tiny angle jitter doesn't cause micro-corrections.
-    public static double headingDeadbandDeg = 2.0;
     private double targetHeading = 0.0;
     private double currentHeadingError = 0.0;
-    private boolean wasTurning = false;
-    /**
-     * Maps the configured drivetrain motors and IMU, applies motor directions and run modes,
-     * and initializes the hub orientation used for yaw measurements.
-     */
-    public void init(HardwareMap hwMap) {
-        frontLeftMotor = hwMap.get(DcMotor.class, "front_left_motor");
-        backLeftMotor = hwMap.get(DcMotor.class, "back_left_motor");
-        frontRightMotor = hwMap.get(DcMotor.class, "front_right_motor");
-        backRightMotor = hwMap.get(DcMotor.class, "back_right_motor");
+    private boolean isTurning = false;
 
-        frontLeftMotor.setDirection(DcMotorSimple.Direction.REVERSE);
-        backLeftMotor.setDirection(DcMotorSimple.Direction.REVERSE);
-        frontRightMotor.setDirection(DcMotorSimple.Direction.FORWARD);
-        backRightMotor.setDirection(DcMotorSimple.Direction.FORWARD);
-
-        // Change RUN_USING_ENCODER to RUN_WITHOUT_ENCODER when encoder cables are unplugged
-        // RUN_USING_ENCODER enables internal velocity regulation for consistent speed
-        frontLeftMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        backLeftMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        frontRightMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        backRightMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-
-        // BRAKE mode stops the robot instantly when joysticks are released rather than coasting
-        frontLeftMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        backLeftMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        frontRightMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        backRightMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-
-        imu = hwMap.get(IMU.class, "imu");
-
-        // Define hub orientation relative to the robot chassis
-        RevHubOrientationOnRobot RevOrientation = new RevHubOrientationOnRobot(
-                RevHubOrientationOnRobot.LogoFacingDirection.LEFT,
-                RevHubOrientationOnRobot.UsbFacingDirection.BACKWARD);
-
-        imu.initialize(new IMU.Parameters(RevOrientation));
-
-        this.resetYaw();
-        //this.targetHeading = getYawRadians();
+    public MecanumDrive(MecanumDriveIO io) {
+        this.io = io;
+        resetHeading();
     }
 
-    /**
-     * Sets the current IMU yaw reading as the new zero heading.
-     */
-    public void resetYaw() {
-        imu.resetYaw();
-        this.targetHeading = 0.0;
-        this.currentHeadingError = 0.0;
-        this.wasTurning = false;
+    public void resetHeading() {
+        io.resetYaw();
+        targetHeading = 0.0;
     }
 
-    public double getYawDegrees() {
-        return imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
+    public double getHeading() {
+        return io.getHeadingRadians();
     }
 
-    public double getYawRadians() {
-        return imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
+    public double getHeadingDegrees() {
+        return Math.toDegrees(getHeading());
+    }
+
+    public double getHeadingErrorDegrees() {
+        return Math.toDegrees(currentHeadingError);
     }
 
     public double getTargetHeadingDegrees() {
         return Math.toDegrees(targetHeading);
     }
 
-    public double getHeadingErrorDegrees() {
-        return Math.toDegrees(currentHeadingError);
-    }
     /**
-     * Provides an object-array accessor to the drive motors owned by this drivetrain.
-     * Autonomous code can borrow these private hardware references without retrieving
-     * the same configured devices again or duplicating drivetrain initialization.
-     *
-     * @return the front-left, back-left, front-right, and back-right motor references
+     * Core mecanum wheel mixing math with proportional normalization so no wheel exceeds +-1.0.
      */
-    public DcMotor[] getDriveMotors() {
-        return new DcMotor[] {
-                frontLeftMotor, backLeftMotor, frontRightMotor, backRightMotor
-        };
-    }
+    public void drive(double y, double x, double rx) {
+        double denominator = Math.max(Math.abs(y) + Math.abs(x) + Math.abs(rx), 1.0);
 
-    public void stop() {
-        drive(0.0, 0.0, 0.0);
-    }
+        double frontLeftPower = (y + x + rx) / denominator;
+        double backLeftPower = (y - x + rx) / denominator;
+        double frontRightPower = (y - x - rx) / denominator;
+        double backRightPower = (y + x - rx) / denominator;
 
-    public int getFrontLeftTicks() {
-        return frontLeftMotor.getCurrentPosition();
-    }
-
-    public int getBackLeftTicks() {
-        return backLeftMotor.getCurrentPosition();
-    }
-
-    public int getFrontRightTicks() {
-        return frontRightMotor.getCurrentPosition();
-    }
-
-    public int getBackRightTicks() {
-        return backRightMotor.getCurrentPosition();
-    }
-
-
-    /**
-     * Use this method directly to test robot-centric driving.
-     * Mixes forward, strafe, and rotation commands into individual mecanum wheel powers,
-     * then scales them proportionally if any individual wheel exceeds magnitude 1.0.
-     */
-    public void drive(double forward, double strafe, double rotate) {
-        double frontLeftPower = forward + strafe + rotate;
-        double backLeftPower = forward - strafe + rotate;
-        double frontRightPower = forward - strafe - rotate;
-        double backRightPower = forward + strafe - rotate;
-
-        double maxMagnitude = Math.max(1.0,
-                Math.max(Math.max(Math.abs(frontLeftPower), Math.abs(backLeftPower)),
-                        Math.max(Math.abs(frontRightPower), Math.abs(backRightPower))));
-
-        frontLeftMotor.setPower((frontLeftPower  / maxMagnitude) * SpeedCap);
-        backLeftMotor.setPower((backLeftPower   / maxMagnitude) * SpeedCap);
-        frontRightMotor.setPower((frontRightPower / maxMagnitude) * SpeedCap);
-        backRightMotor.setPower((backRightPower  / maxMagnitude) * SpeedCap);
+        io.setWheelPowers(frontLeftPower, frontRightPower, backLeftPower, backRightPower);
     }
 
     /**
-     * Field-Centric drive with Heading Hold.
-     * Allows driving relative to the alliance wall while automatically locking heading when not turning.
-     */
-    public void driveRobotCentricWithHeadingHold(double forward, double strafe, double rotate) {
-        double botHeading = getYawRadians();
-        double angularVelocity = imu.getRobotAngularVelocity(AngleUnit.RADIANS).zRotationRate;
-        double outputRotate = rotate;
-
-        if (Math.abs(rotate) > 0.05) {
-            // Driver is actively steering: let manual rotation win and mark turning state.
-            wasTurning = true;
-            currentHeadingError = 0.0;
-        } else {
-            if (wasTurning) {
-                // Capture new target heading once angular velocity settles after a manual turn.
-                if (Math.abs(angularVelocity) < maxHoldAngularVelocityRadPerSec) {
-                    targetHeading = botHeading;
-                    wasTurning = false;
-                }
-            }
-
-        if (!wasTurning) {
-            double error = targetHeading - botHeading;
-            currentHeadingError = Math.atan2(Math.sin(error), Math.cos(error));
-
-            if (Math.abs(currentHeadingError) < Math.toRadians(headingDeadbandDeg)) {
-                currentHeadingError = 0.0;
-            }
-
-            outputRotate = -kP * currentHeadingError;
-            outputRotate = Math.max(-0.5, Math.min(0.5, outputRotate));
-        } else {
-            outputRotate = 0.0;
-        }
-    }
-
-    this.drive(forward, strafe, outputRotate);
-}
-
-    public void driveFieldRelativeWithHeadingHold(double forward, double strafe, double rotate) {
-        double botHeading = getYawRadians();
-        double angularVelocity = imu.getRobotAngularVelocity(AngleUnit.RADIANS).zRotationRate;
-        double outputRotate = rotate;
-
-        if (Math.abs(rotate) > 0.05) {
-            // Driver is actively steering: let manual rotation win and mark turning state.
-            wasTurning = true;
-            currentHeadingError = 0.0;
-        } else {
-            if (wasTurning) {
-                // Capture new target heading once angular velocity settles after a manual turn.
-                if (Math.abs(angularVelocity) < maxHoldAngularVelocityRadPerSec) {
-                    targetHeading = botHeading;
-                    wasTurning = false;
-                }
-            }
-
-            if (!wasTurning) {
-                double error = targetHeading - botHeading;
-                currentHeadingError = Math.atan2(Math.sin(error), Math.cos(error));
-
-                if (Math.abs(currentHeadingError) < Math.toRadians(headingDeadbandDeg)) {
-                    currentHeadingError = 0.0;
-                }
-
-                outputRotate = -kP * currentHeadingError;
-                outputRotate = Math.max(-0.5, Math.min(0.5, outputRotate));
-            } else {
-                outputRotate = 0.0;
-            }
-        }
-
-        // Apply a 2D Rotation Matrix to transform field-relative commands
-        // into robot-relative coordinates
+            * Field-Centric drive WITHOUT heading hold (2D rotation matrix rotates joystick by -botHeading).
+            */
+    public void driveFieldCentric(double y, double x, double rx) {
+        double botHeading = getHeading();
         double cosAngle = Math.cos(-botHeading);
         double sinAngle = Math.sin(-botHeading);
 
-        double rotStrafe = strafe * cosAngle - forward * sinAngle;
-        double rotForward = strafe * sinAngle + forward * cosAngle;
+        double rotX = x * cosAngle - y * sinAngle;
+        double rotY = x * sinAngle + y * cosAngle;
 
-        this.drive(rotForward, rotStrafe, outputRotate);
+        drive(rotY, rotX, rx);
+    }
+
+    /**
+     * Field-Centric drive WITH automatic heading hold.
+     */
+    public void driveFieldCentricWithHeadingHold(double y, double x, double rx) {
+        double botHeading = getHeading();
+        double cosAngle = Math.cos(-botHeading);
+        double sinAngle = Math.sin(-botHeading);
+
+        double rotX = x * cosAngle - y * sinAngle;
+        double rotY = x * sinAngle + y * cosAngle;
+
+        double finalRx = updateHeadingHold(rx, botHeading);
+        drive(rotY, rotX, finalRx);
+    }
+
+    /**
+     * Robot-Centric drive WITH automatic heading hold.
+     */
+    public void driveRobotCentricWithHeadingHold(double y, double x, double rx) {
+        double botHeading = getHeading();
+        double finalRx = updateHeadingHold(rx, botHeading);
+        drive(y, x, finalRx);
+    }
+
+    /**
+     * Computes corrective turn power (`rx`) to maintain `targetHeading` when driver isn't turning.
+     */
+    private double updateHeadingHold(double rx, double currentHeading) {
+        double currentAngularVelocity = io.getYawRateRadPerSec();
+
+        if (Math.abs(rx) > 0.01) {
+            isTurning = true;
+            targetHeading = currentHeading;
+            currentHeadingError = 0.0;
+            return rx;
+        }
+
+        if (isTurning) {
+            if (Math.abs(currentAngularVelocity) < ANGULAR_VELOCITY_THRESHOLD) {
+                isTurning = false;
+                targetHeading = currentHeading;
+            } else {
+                targetHeading = currentHeading;
+                currentHeadingError = 0.0;
+                return 0.0;
+            }
+        }
+
+        // atan2(sin(diff), cos(diff)) wraps angle error cleanly across the +-PI (-180/+180 deg) boundary
+        double diff = targetHeading - currentHeading;
+        currentHeadingError = Math.atan2(Math.sin(diff), Math.cos(diff));
+
+        if (Math.abs(currentHeadingError) > HEADING_TOLERANCE) {
+            double correction = -kP * currentHeadingError;
+            return Math.max(-0.5, Math.min(0.5, correction));
+        }
+
+        return 0.0;
+    }
+
+    public void resetEncoders() {
+        io.resetWheelEncoders();
+    }
+
+    /**
+     * Average forward/backward distance traveled across all 4 wheels (inches).
+     */
+    public double getForwardInches() {
+        double[] d = io.getWheelDistancesInches();
+        return (d[0] + d[1] + d[2] + d[3]) / 4.0;
+    }
+
+    /**
+     * Average sideways strafe distance traveled across all 4 wheels (inches).
+     * For mecanum wheels: FrontLeft & BackRight move (+), FrontRight & BackLeft move (-).
+     */
+    public double getStrafeInches() {
+        double[] d = io.getWheelDistancesInches();
+        return (d[0] - d[1] - d[2] + d[3]) / 4.0;
+    }
+
+    public void stop() {
+        drive(0, 0, 0);
     }
 }
