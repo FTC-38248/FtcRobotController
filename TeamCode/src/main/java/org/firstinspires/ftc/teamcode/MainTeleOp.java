@@ -9,12 +9,13 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.teamcode.Mechanisms.Intake;
 import org.firstinspires.ftc.teamcode.Mechanisms.IntakeIORev;
 import org.firstinspires.ftc.teamcode.Mechanisms.MecanumDrive;
+import org.firstinspires.ftc.teamcode.Mechanisms.MecanumDriveIORev;
 import org.firstinspires.ftc.teamcode.Mechanisms.Shooter;
 import org.firstinspires.ftc.teamcode.Mechanisms.ShooterIORev;
 
 @TeleOp(name = "Mecanum Drive", group = "TeleOp")
 public class MainTeleOp extends OpMode {
-    MecanumDrive drive = new MecanumDrive();
+    MecanumDrive drive;
     Intake intake;
     Shooter shooter;
     double forward, strafe, rotate;
@@ -34,7 +35,7 @@ public class MainTeleOp extends OpMode {
 
     @Override
     public void init() {
-        drive.init(hardwareMap);
+        drive = new MecanumDrive(new MecanumDriveIORev(hardwareMap));
         intake = new Intake(new IntakeIORev(hardwareMap));
         shooter = new Shooter(new ShooterIORev(hardwareMap));
 
@@ -73,20 +74,20 @@ public class MainTeleOp extends OpMode {
         }
 
         if (gamepad1.dpad_down) {
-            drive.resetYaw();
+            drive.resetHeading();
         }
         // toggles once per press between Field-Centric and Robot-Centric driving.
         boolean dpadUp = gamepad1.dpad_up;
         if (dpadUp && !lastDpadUp) {
             fieldCentric = !fieldCentric;
             if (fieldCentric) {
-                drive.resetYaw();
+                drive.resetHeading();
             }
         }
         lastDpadUp = dpadUp;
 
         if (fieldCentric) {
-            drive.driveFieldRelativeWithHeadingHold(forward, strafe, rotate);
+            drive.driveFieldCentricWithHeadingHold(forward, strafe, rotate);
         } else {
             drive.driveRobotCentricWithHeadingHold(forward, strafe, rotate);
         }
@@ -108,7 +109,7 @@ public class MainTeleOp extends OpMode {
         telemetry.addData("Actual RPM", "%.0f", shooter.getCurrentRPM());
         telemetry.addData("Target Heading (deg)", drive.getTargetHeadingDegrees());
         telemetry.addData("Heading Error (deg)", drive.getHeadingErrorDegrees());
-        telemetry.addData("Yaw (deg)",        "%.1f", drive.getYawDegrees());
+        telemetry.addData("Yaw (deg)",        "%.1f", drive.getHeadingDegrees());
         telemetry.addData("Fwd / Strf / Rot", "%.2f / %.2f / %.2f", forward, strafe, rotate);
         telemetry.addData("Battery Voltage",   "%.1fV", shooter.getBatteryVoltage());
         telemetry.addData("Slow Mode",        gamepad1.y ? "ON" : "off");
