@@ -80,11 +80,13 @@ public class MecanumDriveIORev implements MecanumDriveIO {
         // [HARDWARE CHECK 4]: Control Hub physical mounting orientation.
         // If the Control Hub is ever remounted or rotated on the chassis, update LogoFacingDirection
         // and UsbFacingDirection to match its new physical orientation!
+        // if the robot is spinning or behaving weird without touching the controller and already
+        //  correctly matching the imu then check if it stick drift in telemetry
         imu = hardwareMap.get(IMU.class, "imu");
         IMU.Parameters parameters = new IMU.Parameters(
                 new RevHubOrientationOnRobot(
-                        RevHubOrientationOnRobot.LogoFacingDirection.RIGHT,
-                        RevHubOrientationOnRobot.UsbFacingDirection.UP
+                        RevHubOrientationOnRobot.LogoFacingDirection.LEFT,
+                        RevHubOrientationOnRobot.UsbFacingDirection.BACKWARD
                 )
         );
         imu.initialize(parameters);
