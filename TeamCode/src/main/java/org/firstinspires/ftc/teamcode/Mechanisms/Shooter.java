@@ -41,36 +41,20 @@ public class Shooter {
     // (0.0008 * 100 = +0.08 extra power) to recover speed before the next shot.
     // -> Used in: applyFlywheelOutput() inside the `pPower` calculation.
     // -> Tune tip: Raise for faster recovery between shots; lower if the wheel oscillates/surges up and down.
-    public static double kP = 0.0008;
+    public static double kP = 0.001;
 
-
-    // to tune Temporarily set kP = 0 and bangBangThresholdRPM = 9999, then spin at desired RPM:
-    // If Actual RPM is too low -> increase  kV slightly
-    // If Actual RPM is too high  -> decrease kV slightly
-
-    // minimum power to overcome bearing drag
-    // If wheel is sluggish to start or settles slightly below target at ALL speeds -> increase
-    // If wheel overshoots target at low speeds -> decrease (0.01 - 0.03)
-
-    // Fine error correction when near target speed
-    // If Actual RPM hovers 20-50 RPM away from target -> increase slightly
-    // If Actual RPM vibrates/oscillates rapidly up and down -> decrease
-
-    // If RPM drops further than this below target after a shot, slam 100% power
-    // If 2nd shot still drops short (recovery is too slow) -> lower
-    // If wheel surges/clicks randomly while idling with no ball -> raise
 
     // bangBangThresholdRPM: If the wheel is slower than targetRPM by MORE than this many RPM,
     // skip the fine math and slam 100% power (1.0) to spin up as fast as physically possible.
     // -> Used in: applyFlywheelOutput() at the `if (error > bangBangThresholdRPM)` check.
-    public static double bangBangThresholdRPM = 120.0;
+    public static double bangBangThresholdRPM = 70.0;
 
     //  DRIVER PRESETS & STATE VARIABLES
 
     // Pre-set target speeds (RPM) mapped to driver buttons.
     // -> Used in: runShooter()
-    public static double PRESET_1_RPM = 2400.0;
-    public static double PRESET_2_RPM = 2700.0;
+    public static double PRESET_1_RPM = 2500.0;
+    public static double PRESET_2_RPM = 2400.0;
 
     private double targetRPM = PRESET_1_RPM;
     private boolean flywheelEnabled = false;
